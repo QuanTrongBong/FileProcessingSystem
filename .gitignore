@@ -1,0 +1,21 @@
+
+# Build output
+**/bin/
+**/obj/
+
+# IDE
+.vscode/
+.vs/
+
+# User files
+*.user
+*.suo
+
+# Database
+*.db
+*.db-shm
+*.db-wal
+
+# Temporary files
+*.tmp
+*.log
