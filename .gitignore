@@ -19,3 +19,13 @@
 # Temporary files
 *.tmp
 *.log
+
+# Uploaded files
+/storage/uploads/*
+!/storage/uploads/.gitkeep
+# Uploaded files
+storage/uploads/*
+!storage/uploads/.gitkeep
+
+storage/results/*
+!storage/results/.gitkeep
