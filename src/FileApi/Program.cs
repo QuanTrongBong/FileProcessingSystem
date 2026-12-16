@@ -1,37 +1,143 @@
+
+using FileApi.Models;
+using FileApi.Services;
+using ProcessingWorker;
+using Shared;
+
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Đăng ký Controllers
-builder.Services.AddControllers();
+// Đăng ký dịch vụ
+builder.Services.AddScoped<FileStorageService>();
 
-// 2. Đăng ký FileStorageService
-builder.Services.AddScoped<FileApi.Services.FileStorageService>();
+builder.Services.AddScoped<FileMetadataService>();
 
-// 3. Đăng ký FileMetadataService
-builder.Services.AddScoped<FileApi.Services.FileMetadataService>();
-
-// 4. Đăng ký IFileMetadataStore
-builder.Services.AddScoped<Shared.IFileMetadataStore>(
-    provider => provider.GetRequiredService<FileApi.Services.FileMetadataService>()
+builder.Services.AddScoped<IFileMetadataStore>(
+    provider => provider.GetRequiredService<FileMetadataService>()
 );
 
-// 5. Đăng ký hàng đợi xử lý file
-builder.Services.AddSingleton<ProcessingWorker.FileProcessingQueue>();
+builder.Services.AddSingleton<FileProcessingQueue>();
 
-// 6. Đăng ký Background Worker
+// Tạm thời giữ Worker chạy cùng API.
+// Tuần 6 sẽ tách Worker thành service độc lập.
 builder.Services.AddHostedService<ProcessingWorker.Worker>();
-
-// 7. Đăng ký OpenAPI
-builder.Services.AddOpenApi();
 
 var app = builder.Build();
 
-// 8. Cấu hình OpenAPI
-if (app.Environment.IsDevelopment())
+// 1. Upload file
+app.MapPost("/api/files/upload", async (
+    IFormFile? file,
+    FileStorageService storage,
+    IFileMetadataStore metadataStore,
+    FileProcessingQueue queue,
+    CancellationToken cancellationToken) =>
 {
-    app.MapOpenApi();
-}
+    if (file == null || file.Length == 0)
+        return Results.BadRequest(new { Message = "Vui long chon file." });
 
-// 9. Ánh xạ API Controllers
-app.MapControllers();
+    if (file.Length > 10 * 1024 * 1024)
+        return Results.BadRequest(new { Message = "File khong duoc vuot qua 10 MB." });
+
+    string extension = Path.GetExtension(file.FileName).ToLowerInvariant();
+
+    string[] allowedExtensions =
+    {
+        ".pdf", ".doc", ".docx", ".txt",
+        ".jpg", ".jpeg", ".png"
+    };
+
+    if (!allowedExtensions.Contains(extension))
+        return Results.BadRequest(new { Message = "Dinh dang file khong duoc ho tro." });
+
+    string storedFileName = await storage.SaveAsync(
+        file, extension, cancellationToken);
+
+    var metadata = new FileMetadata
+    {
+        Id = Guid.NewGuid(),
+        OriginalFileName = Path.GetFileName(file.FileName),
+        StoredFileName = storedFileName,
+        ContentType = file.ContentType,
+        Extension = extension,
+        Size = file.Length,
+        UploadedAtUtc = DateTime.UtcNow,
+        Status = "Uploaded"
+    };
+
+    await metadataStore.AddAsync(metadata);
+    await queue.QueueFileAsync(metadata.Id, cancellationToken);
+
+    return Results.Ok(new FileUploadResponse
+    {
+        Id = metadata.Id,
+        OriginalFileName = metadata.OriginalFileName,
+        StoredFileName = metadata.StoredFileName,
+        ContentType = metadata.ContentType,
+        Size = metadata.Size,
+        UploadedAtUtc = metadata.UploadedAtUtc,
+        Status = metadata.Status
+    });
+})
+.DisableAntiforgery();
+
+// 2. Lấy danh sách file
+app.MapGet("/api/files", async (IFileMetadataStore store) =>
+{
+    return Results.Ok(await store.GetAllAsync());
+});
+
+// 3. Lấy file theo ID
+app.MapGet("/api/files/{id:guid}", async (
+    Guid id, IFileMetadataStore store) =>
+{
+    var file = await store.GetByIdAsync(id);
+
+    return file == null
+        ? Results.NotFound(new { Message = "Khong tim thay file." })
+        : Results.Ok(file);
+});
+
+// 4. Tải file
+app.MapGet("/api/files/{id:guid}/download", async (
+    Guid id,
+    IFileMetadataStore store,
+    FileStorageService storage) =>
+{
+    var metadata = await store.GetByIdAsync(id);
+
+    if (metadata == null)
+        return Results.NotFound(new { Message = "Khong tim thay file." });
+
+    string path = storage.GetFilePath(metadata.StoredFileName);
+
+    if (!File.Exists(path))
+        return Results.NotFound(new { Message = "File khong ton tai." });
+
+    return Results.File(
+        path,
+        metadata.ContentType,
+        metadata.OriginalFileName
+    );
+});
+
+// 5. Tìm kiếm file
+app.MapGet("/api/files/search", async (
+    string? keyword,
+    IFileMetadataStore store) =>
+{
+    var files = await store.SearchAsync(keyword ?? "");
+
+    return Results.Ok(files);
+});
+
+// 6. Xóa file
+app.MapDelete("/api/files/{id:guid}", async (
+    Guid id, IFileMetadataStore store) =>
+{
+    bool deleted = await store.DeleteAsync(id);
+
+    return deleted
+        ? Results.Ok(new { Message = "Xoa file thanh cong.", Id = id })
+        : Results.NotFound(new { Message = "Khong tim thay file de xoa." });
+});
 
 app.Run();
