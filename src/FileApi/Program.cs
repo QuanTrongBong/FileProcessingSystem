@@ -3,7 +3,7 @@ using FileApi.Models;
 using FileApi.Services;
 using ProcessingWorker;
 using Shared;
-
+using ProcessingWorker.Services;
 var builder = WebApplication.CreateBuilder(args);
 
 // Đăng ký dịch vụ
@@ -16,6 +16,7 @@ builder.Services.AddScoped<IFileMetadataStore>(
 );
 
 builder.Services.AddSingleton<FileProcessingQueue>();
+builder.Services.AddSingleton<RabbitMqConnection>();
 
 // Tạm thời giữ Worker chạy cùng API.
 // Tuần 6 sẽ tách Worker thành service độc lập.
@@ -141,3 +142,5 @@ app.MapDelete("/api/files/{id:guid}", async (
 });
 
 app.Run();
+
+
