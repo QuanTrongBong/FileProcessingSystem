@@ -11,4 +11,8 @@ public interface IFileMetadataStore
     Task UpdateStatusAsync(Guid id, string status);
 
     Task<bool> StoredFileExistsAsync(Guid id);
+
+    Task<bool> DeleteAsync(Guid id);
+
+    Task<List<FileMetadata>> SearchAsync(string keyword);
 }

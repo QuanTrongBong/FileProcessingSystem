@@ -1,3 +1,4 @@
+
 using System.Text.Json;
 using Shared;
 
@@ -13,21 +14,39 @@ public class FileMetadataService : IFileMetadataStore
     public FileMetadataService(IWebHostEnvironment environment)
     {
         string storageRoot = Path.GetFullPath(
-            Path.Combine(environment.ContentRootPath, "..", "..", "storage")
+            Path.Combine(
+                environment.ContentRootPath,
+                "..",
+                "..",
+                "storage"
+            )
         );
 
-        string metadataDirectory = Path.Combine(storageRoot, "metadata");
+        string metadataDirectory = Path.Combine(
+            storageRoot,
+            "metadata"
+        );
 
-        _metadataPath = Path.Combine(metadataDirectory, "files.json");
-        _uploadPath = Path.Combine(storageRoot, "uploads");
+        _metadataPath = Path.Combine(
+            metadataDirectory,
+            "files.json"
+        );
+
+        _uploadPath = Path.Combine(
+            storageRoot,
+            "uploads"
+        );
 
         Directory.CreateDirectory(metadataDirectory);
         Directory.CreateDirectory(_uploadPath);
 
         if (!File.Exists(_metadataPath))
+        {
             File.WriteAllText(_metadataPath, "[]");
+        }
     }
 
+    // Đọc dữ liệu metadata
     private async Task<List<FileMetadata>> ReadAsync()
     {
         string json = await File.ReadAllTextAsync(_metadataPath);
@@ -36,16 +55,21 @@ public class FileMetadataService : IFileMetadataStore
                ?? new List<FileMetadata>();
     }
 
+    // Ghi dữ liệu metadata
     private async Task WriteAsync(List<FileMetadata> files)
     {
         string json = JsonSerializer.Serialize(
             files,
-            new JsonSerializerOptions { WriteIndented = true }
+            new JsonSerializerOptions
+            {
+                WriteIndented = true
+            }
         );
 
         await File.WriteAllTextAsync(_metadataPath, json);
     }
 
+    // 1. Lấy danh sách tất cả file
     public async Task<List<FileMetadata>> GetAllAsync()
     {
         await FileLock.WaitAsync();
@@ -60,6 +84,7 @@ public class FileMetadataService : IFileMetadataStore
         }
     }
 
+    // 2. Lấy file theo ID
     public async Task<FileMetadata?> GetByIdAsync(Guid id)
     {
         var files = await GetAllAsync();
@@ -67,6 +92,7 @@ public class FileMetadataService : IFileMetadataStore
         return files.FirstOrDefault(x => x.Id == id);
     }
 
+    // 3. Thêm metadata
     public async Task AddAsync(FileMetadata metadata)
     {
         await FileLock.WaitAsync();
@@ -74,7 +100,9 @@ public class FileMetadataService : IFileMetadataStore
         try
         {
             var files = await ReadAsync();
+
             files.Add(metadata);
+
             await WriteAsync(files);
         }
         finally
@@ -83,6 +111,7 @@ public class FileMetadataService : IFileMetadataStore
         }
     }
 
+    // 4. Cập nhật trạng thái
     public async Task UpdateStatusAsync(Guid id, string status)
     {
         await FileLock.WaitAsync();
@@ -96,6 +125,7 @@ public class FileMetadataService : IFileMetadataStore
             if (file != null)
             {
                 file.Status = status;
+
                 await WriteAsync(files);
             }
         }
@@ -105,6 +135,7 @@ public class FileMetadataService : IFileMetadataStore
         }
     }
 
+    // 5. Kiểm tra file có tồn tại
     public async Task<bool> StoredFileExistsAsync(Guid id)
     {
         var metadata = await GetByIdAsync(id);
@@ -112,11 +143,81 @@ public class FileMetadataService : IFileMetadataStore
         if (metadata == null)
             return false;
 
-        string storedName = Path.GetFileName(metadata.StoredFileName);
+        string storedName = Path.GetFileName(
+            metadata.StoredFileName
+        );
 
         if (storedName != metadata.StoredFileName)
             return false;
 
-        return File.Exists(Path.Combine(_uploadPath, storedName));
+        string filePath = Path.Combine(
+            _uploadPath,
+            storedName
+        );
+
+        return File.Exists(filePath);
+    }
+
+    // 6. Xóa file và metadata
+    public async Task<bool> DeleteAsync(Guid id)
+    {
+        await FileLock.WaitAsync();
+
+        try
+        {
+            var files = await ReadAsync();
+
+            var metadata = files.FirstOrDefault(
+                x => x.Id == id
+            );
+
+            if (metadata == null)
+                return false;
+
+            string storedName = Path.GetFileName(
+                metadata.StoredFileName
+            );
+
+            if (storedName != metadata.StoredFileName)
+                return false;
+
+            string filePath = Path.Combine(
+                _uploadPath,
+                storedName
+            );
+
+            // Xóa file vật lý
+            if (File.Exists(filePath))
+            {
+                File.Delete(filePath);
+            }
+
+            // Xóa metadata
+            files.Remove(metadata);
+
+            await WriteAsync(files);
+
+            return true;
+        }
+        finally
+        {
+            FileLock.Release();
+        }
+    }
+
+    // 7. Tìm kiếm file theo tên
+    public async Task<List<FileMetadata>> SearchAsync(string keyword)
+    {
+        var files = await GetAllAsync();
+
+        if (string.IsNullOrWhiteSpace(keyword))
+            return files;
+
+        return files
+            .Where(x => x.OriginalFileName.Contains(
+                keyword.Trim(),
+                StringComparison.OrdinalIgnoreCase
+            ))
+            .ToList();
     }
 }
